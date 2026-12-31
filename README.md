@@ -2,10 +2,12 @@
 
 A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to install.
 
-![Auto Clicker window](screenshot.png)
+![The modern interface](screenshot.png) ![The classic interface](screenshot-classic.png)
 
 ## Features
 
+- A computer-themed interface: a little monitor shows your settings as a typed command, in green, amber or blue
+- Prefer the old look? Switch to the classic interface at any time
 - Click the mouse, or press a keyboard key of your choice
 - Jiggle the mouse to stop your PC going idle
 - Remembers your settings for next time
@@ -19,9 +21,15 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Press combinations by adding Ctrl, Shift or Alt, such as Ctrl+C or Shift+click
 - Start delay: count down before starting, so you have time to switch windows
 - Time limit: stop automatically after a set number of minutes
-- Dark mode
+- Dark mode for the classic interface
 - Optional beep on start and stop, and a choice of whether the window stays on top
 - Never clicks or types into its own window, so you can always reach Stop
+
+## Modern or classic
+
+The app opens in the modern interface. Press **Classic view** at the bottom to use the plain window, and **Switch to modern** to go back. Both have the same settings, and the app remembers which one you used.
+
+In the modern interface, click a number to type it, or use the buttons beside it or the mouse wheel. Click the color name at the bottom to change the screen color.
 
 ## How to use
 
@@ -33,7 +41,7 @@ To use a fixed spot, tick **Fixed spot**, press **Pick**, and point at the place
 
 ### Pressing a key instead
 
-1. Set **Auto-click** to **Keyboard**.
+1. Choose **Keyboard** at the top.
 2. Click the key button, then press the key you want.
 3. Click into the window that should get the key and press **F6**. Press **F6** again to stop.
 
@@ -41,7 +49,7 @@ Keys go to whichever window is active, so stop it before switching to something 
 
 ### Mouse jiggler
 
-1. Set **Auto-click** to **Jiggler**.
+1. Choose **Jiggler** at the top.
 2. Choose roughly how many pixels to move and how many seconds to wait between moves.
 3. Press **F6** to start and **F6** again to stop.
 

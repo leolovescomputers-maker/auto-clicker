@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -284,10 +286,10 @@ class Clicker
     }
 }
 
-class MainForm : Form
+partial class MainForm : Form
 {
     const int HotkeyId = 1;
-    const int Rows = 12;
+    const int Rows = 13;
     const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
@@ -308,6 +310,11 @@ class MainForm : Form
     readonly CheckBox dark = new CheckBox { Text = "Dark" };
     readonly CheckBox onTop = new CheckBox { Text = "On top", Checked = true };
     readonly CheckBox sound = new CheckBox { Text = "Beep" };
+    readonly CheckBox classic = new CheckBox();             // which interface to show
+    readonly ComboBox screen = Combo("Green", "Amber", "Blue"); // modern screen color
+    readonly Button modernButton = new Button();
+    ModernView modern;
+    Size classicSize;
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -366,7 +373,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.9";
+        Text = "Auto Clicker v2.0";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -421,6 +428,9 @@ class MainForm : Form
         Put(dark, 132, 378, 54, 24);
         Put(onTop, 190, 378, 64, 24);
         Put(sound, 256, 378, 58, 24);
+        PutLabel("Interface", 16, 412, 110);
+        modernButton.Text = "Switch to modern";
+        Put(modernButton, 129, 411, 184, 26);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -434,11 +444,9 @@ class MainForm : Form
 
         toggle.Click += delegate { Toggle(); };
         mode.SelectedIndexChanged += delegate { StopCapture(); UpdateEnabled(); };
-        keyButton.Click += delegate
-        {
-            capturing = true;
-            keyButton.Text = "Press a key...";
-        };
+        keyButton.Click += delegate { StartCapture(); };
+        modernButton.Click += delegate { classic.Checked = false; };
+        classic.CheckedChanged += delegate { ApplyView(); };
         Deactivate += delegate { StopCapture(); };
         type.SelectedIndexChanged += delegate { UpdateEnabled(); };
         hotkey.SelectedIndexChanged += delegate { BindHotkey(); };
@@ -447,12 +455,7 @@ class MainForm : Form
         dark.CheckedChanged += delegate { ApplyTheme(); };
         onTop.CheckedChanged += delegate { TopMost = onTop.Checked; };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
-        pick.Click += delegate
-        {
-            pickSeconds = 3;
-            status.Text = "Point at the spot... 3";
-            pickTimer.Start();
-        };
+        pick.Click += delegate { StartPick(); };
         pickTimer.Interval = 1000;
         pickTimer.Tick += delegate { PickTick(); };
         refresh.Interval = 100;
@@ -462,6 +465,10 @@ class MainForm : Form
         ApplyTheme();
         ResumeLayout(false);
         PerformAutoScale();
+        classicSize = ClientSize;
+        modern = new ModernView(this);
+        Controls.Add(modern);
+        ApplyView();
     }
 
     void ApplyTheme()
@@ -497,7 +504,7 @@ class MainForm : Form
 
     void ApplyTitleBar()
     {
-        int on = dark.Checked ? 1 : 0;
+        int on = dark.Checked || !classic.Checked ? 1 : 0;
         try { Native.DwmSetWindowAttribute(Handle, 20, ref on, 4); } // ignored by older Windows
         catch (DllNotFoundException) { }
     }
@@ -516,7 +523,7 @@ class MainForm : Form
         interval.Enabled = randomMs.Enabled = limited.Enabled = !HoldMode;
         limit.Enabled = limited.Checked && !HoldMode;
         useFixed.Enabled = !KeyMode && !JiggleMode;
-        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && useFixed.Enabled;
+        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && !KeyMode && !JiggleMode;
     }
 
     // Bad or missing values are ignored, which leaves the default in place.
@@ -553,7 +560,7 @@ class MainForm : Form
     Dictionary<string, ComboBox> Combos()
     {
         Dictionary<string, ComboBox> d = new Dictionary<string, ComboBox>();
-        d["mode"] = mode; d["button"] = button; d["type"] = type; d["hotkey"] = hotkey;
+        d["mode"] = mode; d["button"] = button; d["type"] = type; d["hotkey"] = hotkey; d["screen"] = screen;
         return d;
     }
 
@@ -561,7 +568,7 @@ class MainForm : Form
     {
         Dictionary<string, CheckBox> d = new Dictionary<string, CheckBox>();
         d["limited"] = limited; d["fixedSpot"] = useFixed;
-        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed; d["dark"] = dark; d["onTop"] = onTop; d["sound"] = sound;
+        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed; d["dark"] = dark; d["onTop"] = onTop; d["sound"] = sound; d["classic"] = classic;
         return d;
     }
 
@@ -572,6 +579,30 @@ class MainForm : Form
         d["jigglePixels"] = jiggle; d["jiggleSeconds"] = jiggleSeconds;
         d["randomMs"] = randomMs; d["startDelay"] = startDelay; d["minutes"] = minutes;
         return d;
+    }
+
+    // Both interfaces drive the same controls. The modern one just draws them differently.
+    void ApplyView()
+    {
+        bool old = classic.Checked;
+        modern.CommitEdit();
+        options.Visible = toggle.Visible = status.Visible = old;
+        modern.Visible = !old;
+        ClientSize = old ? classicSize : modern.Size;
+        if (IsHandleCreated) ApplyTitleBar();
+    }
+
+    void StartCapture()
+    {
+        capturing = true;
+        UpdateEnabled();
+    }
+
+    void StartPick()
+    {
+        pickSeconds = 3;
+        status.Text = "Point at the spot... 3";
+        pickTimer.Start();
     }
 
     void StopCapture()
@@ -612,6 +643,7 @@ class MainForm : Form
         else
         {
             pickTimer.Stop();
+            modern.CommitEdit();
             StopCapture();
             if (KeyMode && key.ToString() == hotkey.Text)
             {
@@ -671,6 +703,7 @@ class MainForm : Form
             Beep(440);
         }
         wasRunning = running;
+        if (modern != null) modern.Poll();
     }
 
     uint HotkeyCode { get { return (uint)(Keys)Enum.Parse(typeof(Keys), hotkey.Text); } }
@@ -706,6 +739,521 @@ class MainForm : Form
         SaveSettings();
         Native.UnregisterHotKey(Handle, HotkeyId);
         base.OnFormClosing(e);
+    }
+}
+
+// The computer-themed interface: a monitor with a terminal readout above panels of settings.
+partial class MainForm
+{
+    class ModernView : Control
+    {
+        const int W = 440, H = 626, RowHeight = 30;
+
+        class Hit
+        {
+            public RectangleF Area;
+            public Action Click;
+            public Action<int> Wheel;
+            public bool Repeat;     // keep going while the button is held
+            public bool OnRelease;
+        }
+
+        static readonly Color Back = Color.FromArgb(14, 17, 22);
+        static readonly Color Card = Color.FromArgb(23, 27, 34);
+        static readonly Color Field = Color.FromArgb(33, 39, 48);
+        static readonly Color Line = Color.FromArgb(48, 56, 68);
+        static readonly Color Ink = Color.FromArgb(230, 237, 243);
+        static readonly Color Dim = Color.FromArgb(145, 155, 167);
+        static readonly Color Faint = Color.FromArgb(84, 93, 105);
+
+        readonly MainForm f;
+        readonly float scale;
+        readonly List<Hit> hits = new List<Hit>();
+        readonly Font mono = new Font("Consolas", 13, GraphicsUnit.Pixel);
+        readonly Font monoSmall = new Font("Consolas", 10, GraphicsUnit.Pixel);
+        readonly Font ui = new Font("Segoe UI", 12.5f, GraphicsUnit.Pixel);
+        readonly Font uiBold = new Font("Segoe UI", 12.5f, FontStyle.Bold, GraphicsUnit.Pixel);
+        readonly Font big = new Font("Consolas", 18, FontStyle.Bold, GraphicsUnit.Pixel);
+        readonly TextBox editor = new TextBox();
+        readonly System.Windows.Forms.Timer repeat = new System.Windows.Forms.Timer();
+        NumericUpDown editing;
+        PointF mouse = new PointF(-1, -1);
+        Hit held;
+        string shown = "";
+        Graphics g;
+
+        public ModernView(MainForm form)
+        {
+            f = form;
+            using (Graphics desktop = Graphics.FromHwnd(IntPtr.Zero)) scale = desktop.DpiX / 96f;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
+            Size = new Size((int)(W * scale), (int)(H * scale));
+            BackColor = Back;
+            editor.Visible = false;
+            editor.BorderStyle = BorderStyle.None;
+            editor.TextAlign = HorizontalAlignment.Center;
+            editor.BackColor = Field;
+            editor.ForeColor = Ink;
+            editor.MaxLength = 10;
+            editor.Font = new Font("Consolas", 13 * scale, GraphicsUnit.Pixel);
+            editor.LostFocus += delegate { CommitEdit(); };
+            editor.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) editing = null;
+                if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Escape) return;
+                e.SuppressKeyPress = true;
+                CommitEdit();
+                Focus();
+            };
+            Controls.Add(editor);
+            repeat.Tick += delegate
+            {
+                repeat.Interval = 60;
+                if (held != null) held.Click();
+                Invalidate();
+            };
+        }
+
+        Color Accent
+        {
+            get
+            {
+                if (f.screen.SelectedIndex == 1) return Color.FromArgb(255, 184, 48);
+                if (f.screen.SelectedIndex == 2) return Color.FromArgb(88, 200, 255);
+                return Color.FromArgb(74, 246, 138);
+            }
+        }
+
+        // Repaint only when something on screen has changed.
+        public void Poll()
+        {
+            if (!Visible) return;
+            string now = f.status.Text + f.toggle.Text + f.keyButton.Text + f.clicker.Running + Blink;
+            if (now == shown) return;
+            shown = now;
+            Invalidate();
+        }
+
+        static bool Blink { get { return Environment.TickCount / 500 % 2 == 0; } }
+
+        // ---- Editing a number by typing ----
+
+        void Edit(NumericUpDown n, RectangleF r)
+        {
+            CommitEdit();
+            editing = n;
+            editor.Text = ((int)n.Value).ToString();
+            int h = editor.PreferredHeight;
+            editor.SetBounds((int)((r.X + 3) * scale), (int)((r.Y + r.Height / 2) * scale) - h / 2, (int)((r.Width - 6) * scale), h);
+            editor.Visible = true;
+            editor.Focus();
+            editor.SelectAll();
+        }
+
+        public void CommitEdit()
+        {
+            NumericUpDown n = editing;
+            editing = null;
+            long value;
+            if (n != null && long.TryParse(editor.Text, out value)) SetValue(n, value);
+            if (editor.Visible) editor.Visible = false;
+            Invalidate();
+        }
+
+        static void SetValue(NumericUpDown n, decimal value)
+        {
+            n.Value = Math.Max(n.Minimum, Math.Min(n.Maximum, value));
+        }
+
+        void Step(NumericUpDown n, int direction)
+        {
+            decimal step = 1;
+            if (n == f.interval || n == f.randomMs || n == f.limit)
+            {
+                decimal v = direction > 0 ? n.Value : n.Value - 1; // same steps going up and down
+                step = v < 20 ? 1 : v < 200 ? 10 : v < 2000 ? 100 : 1000;
+            }
+            SetValue(n, n.Value + step * direction);
+        }
+
+        // ---- Mouse ----
+
+        Hit Find(PointF p)
+        {
+            for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].Area.Contains(p)) return hits[i];
+            return null;
+        }
+
+        PointF Logical(MouseEventArgs e) { return new PointF(e.X / scale, e.Y / scale); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Hit before = Find(mouse);
+            mouse = Logical(e);
+            Hit now = Find(mouse);
+            Cursor = now != null ? Cursors.Hand : Cursors.Default;
+            if (before != now) Invalidate();
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            mouse = new PointF(-1, -1);
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            CommitEdit();
+            held = Find(Logical(e));
+            if (held != null && !held.OnRelease)
+            {
+                held.Click();
+                if (held.Repeat)
+                {
+                    repeat.Interval = 400;
+                    repeat.Start();
+                }
+            }
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            repeat.Stop();
+            Hit h = held;
+            held = null;
+            if (h != null && h.OnRelease && h.Area.Contains(Logical(e))) h.Click();
+            Invalidate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            Hit h = Find(Logical(e));
+            if (h != null && h.Wheel != null)
+            {
+                CommitEdit();
+                h.Wheel(Math.Sign(e.Delta));
+                Invalidate();
+            }
+            base.OnMouseWheel(e);
+        }
+
+        Hit Add(RectangleF r, Action click)
+        {
+            Hit h = new Hit { Area = r, Click = click };
+            hits.Add(h);
+            return h;
+        }
+
+        // ---- Drawing helpers ----
+
+        static GraphicsPath Round(RectangleF r, float radius)
+        {
+            float d = radius * 2;
+            GraphicsPath p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        void Box(RectangleF r, float radius, Color fill, Color border)
+        {
+            using (GraphicsPath p = Round(r, radius))
+            using (SolidBrush b = new SolidBrush(fill))
+            using (Pen pen = new Pen(border))
+            {
+                g.FillPath(b, p);
+                g.DrawPath(pen, p);
+            }
+        }
+
+        void Write(string text, Font font, Color color, RectangleF r, StringAlignment align)
+        {
+            using (SolidBrush b = new SolidBrush(color))
+            using (StringFormat s = new StringFormat(StringFormatFlags.NoWrap))
+            {
+                s.Alignment = align;
+                s.LineAlignment = StringAlignment.Center;
+                s.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(text, font, b, r, s);
+            }
+        }
+
+        static Color Mix(Color a, Color b, float amount)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * amount), (int)(a.G + (b.G - a.G) * amount), (int)(a.B + (b.B - a.B) * amount));
+        }
+
+        // A keyboard-key style button that can be lit up.
+        void Key(RectangleF r, string text, bool lit, bool enabled)
+        {
+            bool hover = enabled && r.Contains(mouse);
+            Color fill = lit ? Mix(Card, Accent, enabled ? 0.24f : 0.08f) : hover ? Line : Field;
+            Color border = lit ? Mix(Line, Accent, enabled ? 0.9f : 0.3f) : Line;
+            Box(r, 5, fill, border);
+            Write(text, lit ? uiBold : ui, !enabled ? Faint : lit ? Accent : Ink, r, StringAlignment.Center);
+        }
+
+        void Label(string text, float y, bool enabled)
+        {
+            Write(text, ui, enabled ? Ink : Faint, new RectangleF(30, y, 116, RowHeight), StringAlignment.Near);
+        }
+
+        void Choices(ComboBox c, float y)
+        {
+            int n = c.Items.Count;
+            float w = (264f - 4 * (n - 1)) / n;
+            for (int i = 0; i < n; i++)
+            {
+                int index = i;
+                RectangleF r = new RectangleF(146 + i * (w + 4), y + 3, w, 24);
+                Key(r, c.Items[i].ToString(), c.SelectedIndex == i, c.Enabled);
+                if (c.Enabled) Add(r, delegate { c.SelectedIndex = index; });
+            }
+        }
+
+        void Number(NumericUpDown n, RectangleF r)
+        {
+            Box(r, 5, n.Enabled ? Field : Card, editing == n ? Accent : Line);
+            if (editing != n) Write(((int)n.Value).ToString(), mono, n.Enabled ? Ink : Faint, r, StringAlignment.Center);
+            if (n.Enabled) Add(r, delegate { Edit(n, r); }).Wheel = delegate(int d) { Step(n, d); };
+        }
+
+        void Stepper(NumericUpDown n, float y, string unit)
+        {
+            RectangleF less = new RectangleF(146, y + 3, 28, 24);
+            RectangleF more = new RectangleF(256, y + 3, 28, 24);
+            Key(less, "\u2212", false, n.Enabled);
+            Number(n, new RectangleF(178, y + 3, 74, 24));
+            Key(more, "+", false, n.Enabled);
+            Write(unit, ui, n.Enabled ? Dim : Faint, new RectangleF(290, y, 76, RowHeight), StringAlignment.Near);
+            if (!n.Enabled) return;
+            Add(less, delegate { Step(n, -1); }).Repeat = true;
+            Add(more, delegate { Step(n, 1); }).Repeat = true;
+        }
+
+        void Switch(CheckBox c, float y)
+        {
+            RectangleF r = new RectangleF(374, y + 6, 36, 18);
+            Color on = c.Enabled ? Accent : Mix(Card, Accent, 0.3f);
+            Box(r, 9, c.Checked ? Mix(Card, on, 0.45f) : Field, c.Checked ? on : Line);
+            using (SolidBrush b = new SolidBrush(!c.Enabled ? Faint : c.Checked ? Accent : Dim))
+                g.FillEllipse(b, c.Checked ? r.Right - 15 : r.X + 3, r.Y + 3, 12, 12);
+            if (c.Enabled) Add(new RectangleF(368, y, 48, RowHeight), delegate { c.Checked = !c.Checked; });
+        }
+
+        void Chip(CheckBox c, RectangleF r, string text)
+        {
+            Key(r, text, c.Checked, c.Enabled);
+            if (c.Enabled) Add(r, delegate { c.Checked = !c.Checked; });
+        }
+
+        // ---- The screen ----
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            g = e.Graphics;
+            g.ScaleTransform(scale, scale);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            hits.Clear();
+            bool running = f.clicker.Running;
+
+            Monitor(running);
+            Tabs();
+
+            Box(new RectangleF(16, 192, 408, 134), 8, Card, Line);
+            float y = 199;
+            if (f.JiggleMode)
+            {
+                Label("Move by", y, true); Stepper(f.jiggle, y, "pixels"); y += RowHeight;
+                Label("Repeat every", y, true); Stepper(f.jiggleSeconds, y, "seconds"); y += RowHeight;
+                Write("Nudges the pointer and puts it straight back,", ui, Dim, new RectangleF(30, y, 380, RowHeight), StringAlignment.Near); y += 20;
+                Write("so your PC does not go idle. It never clicks.", ui, Dim, new RectangleF(30, y, 380, RowHeight), StringAlignment.Near);
+            }
+            else
+            {
+                if (f.KeyMode)
+                {
+                    Label("Key", y, true);
+                    RectangleF r = new RectangleF(146, y + 3, 264, 24);
+                    Key(r, f.capturing ? "Press a key..." : KeyInfo.Name(f.key) + "   (click to change)", f.capturing, f.keyButton.Enabled);
+                    if (f.keyButton.Enabled) Add(r, f.StartCapture);
+                }
+                else
+                {
+                    Label("Button", y, true); Choices(f.button, y);
+                }
+                y += RowHeight;
+                Label("Press type", y, true); Choices(f.type, y); y += RowHeight;
+                Label("Repeat every", y, f.interval.Enabled); Stepper(f.interval, y, "ms"); y += RowHeight;
+                if (f.KeyMode)
+                    Write("Keys go to whichever window is active.", ui, Dim, new RectangleF(30, y, 380, RowHeight), StringAlignment.Near);
+                else
+                {
+                    Label("Fixed spot", y, f.useFixed.Enabled);
+                    Number(f.posX, new RectangleF(146, y + 3, 66, 24));
+                    Number(f.posY, new RectangleF(216, y + 3, 66, 24));
+                    RectangleF r = new RectangleF(290, y + 3, 66, 24);
+                    Key(r, "Pick", false, f.pick.Enabled);
+                    if (f.pick.Enabled) Add(r, f.StartPick);
+                    Switch(f.useFixed, y);
+                }
+            }
+
+            Box(new RectangleF(16, 334, 408, 194), 8, Card, Line);
+            y = 341;
+            Label("Together with", y, f.ctrl.Enabled);
+            Chip(f.ctrl, new RectangleF(146, y + 3, 85, 24), "Ctrl");
+            Chip(f.shift, new RectangleF(235, y + 3, 85, 24), "Shift");
+            Chip(f.alt, new RectangleF(325, y + 3, 85, 24), "Alt"); y += RowHeight;
+            Label("Random extra", y, f.randomMs.Enabled); Stepper(f.randomMs, y, "ms"); y += RowHeight;
+            Label("Start delay", y, true); Stepper(f.startDelay, y, "seconds"); y += RowHeight;
+            Label("Stop after", y, f.limited.Enabled); Stepper(f.limit, y, "times"); Switch(f.limited, y); y += RowHeight;
+            Label("Time limit", y, true); Stepper(f.minutes, y, "minutes"); Switch(f.timed, y); y += RowHeight;
+            Label("Start/stop key", y, true); Choices(f.hotkey, y);
+
+            StartButton(running);
+            Footer();
+        }
+
+        void Monitor(bool running)
+        {
+            Box(new RectangleF(16, 12, 408, 124), 10, Color.FromArgb(42, 48, 58), Color.FromArgb(66, 75, 89));
+            RectangleF glass = new RectangleF(26, 21, 388, 96);
+            Color dark = Mix(Color.FromArgb(4, 7, 8), Accent, 0.06f);
+            Box(glass, 6, dark, Mix(dark, Accent, 0.35f));
+            using (Pen scan = new Pen(Color.FromArgb(14, Accent)))
+                for (float line = glass.Y + 3; line < glass.Bottom - 2; line += 3) g.DrawLine(scan, glass.X + 3, line, glass.Right - 3, line);
+
+            Color soft = Mix(dark, Accent, 0.62f);
+            string cursor = Blink ? "\u2588" : "";
+            RectangleF text = new RectangleF(34, 26, 372, 21);
+            Write("C:\\> " + Command(), mono, Accent, text, StringAlignment.Near); text.Y += 21.5f;
+            Write("     " + Extras(), mono, soft, text, StringAlignment.Near); text.Y += 21.5f;
+            Write("     " + Speed(), mono, soft, text, StringAlignment.Near); text.Y += 21.5f;
+            Write("> " + f.status.Text + " " + cursor, mono, Accent, text, StringAlignment.Near);
+
+            Write("AUTO CLICKER 2.0", monoSmall, Dim, new RectangleF(16, 118, 408, 17), StringAlignment.Center);
+            Color led = running ? Accent : Color.FromArgb(96, 105, 118);
+            using (SolidBrush glow = new SolidBrush(Color.FromArgb(running ? 70 : 0, Accent))) g.FillEllipse(glow, 398, 121, 12, 12);
+            using (SolidBrush b = new SolidBrush(led)) g.FillEllipse(b, 401, 124, 6, 6);
+        }
+
+        // What the current settings would look like as a typed command.
+        string Command()
+        {
+            string press = " /" + f.type.Text.ToLower();
+            if (f.JiggleMode) return "jiggler.exe /move:" + f.jiggle.Value + "px";
+            if (f.KeyMode) return "keyboard.exe /key:" + KeyInfo.Name(f.key).Replace(" ", "") + press;
+            return "mouse.exe /" + f.button.Text.ToLower() + press;
+        }
+
+        string Extras()
+        {
+            string s = "";
+            if (!f.JiggleMode)
+            {
+                if (f.ctrl.Checked) s += "/ctrl ";
+                if (f.shift.Checked) s += "/shift ";
+                if (f.alt.Checked) s += "/alt ";
+                if (!f.KeyMode && f.useFixed.Checked) s += "/at:" + f.posX.Value + "," + f.posY.Value + " ";
+            }
+            if (f.randomMs.Value > 0 && !f.HoldMode) s += "/random:" + f.randomMs.Value + " ";
+            if (f.startDelay.Value > 0) s += "/delay:" + f.startDelay.Value + "s ";
+            if (f.limited.Checked && !f.HoldMode) s += "/stop:" + f.limit.Value + " ";
+            if (f.timed.Checked) s += "/time:" + f.minutes.Value + "m ";
+            return s == "" ? "no extras" : s;
+        }
+
+        string Speed()
+        {
+            if (f.HoldMode) return "held down until stopped";
+            if (f.JiggleMode) return "every " + f.jiggleSeconds.Value + " seconds";
+            double each = (double)f.interval.Value + (double)f.randomMs.Value / 2;
+            string rate = each <= 1000 ? (1000 / each).ToString("0.#") + " per second" : (60000 / each).ToString("0.#") + " per minute";
+            return "every " + f.interval.Value + " ms, about " + rate;
+        }
+
+        void Tabs()
+        {
+            string[] names = { "Mouse", "Keyboard", "Jiggler" };
+            for (int i = 0; i < 3; i++)
+            {
+                int index = i;
+                RectangleF r = new RectangleF(16 + i * 137.3f, 144, 133.3f, 40);
+                bool lit = f.mode.SelectedIndex == i;
+                Key(r, "", lit, f.mode.Enabled);
+                Color c = lit ? Accent : f.mode.Enabled ? Ink : Faint;
+                Write(names[i], lit ? uiBold : ui, c, new RectangleF(r.X + 48, r.Y, 84, 40), StringAlignment.Near);
+                using (Pen p = new Pen(c, 1.5f)) Icon(i, r.X + 20, r.Y + 11, p);
+                if (f.mode.Enabled) Add(r, delegate { f.mode.SelectedIndex = index; });
+            }
+        }
+
+        void Icon(int kind, float x, float y, Pen p)
+        {
+            if (kind == 0) // mouse
+            {
+                using (GraphicsPath body = Round(new RectangleF(x + 4, y, 13, 18), 6)) g.DrawPath(p, body);
+                g.DrawLine(p, x + 10.5f, y + 3, x + 10.5f, y + 7);
+            }
+            else if (kind == 1) // keyboard
+            {
+                using (GraphicsPath body = Round(new RectangleF(x, y + 3, 22, 13), 2.5f)) g.DrawPath(p, body);
+                for (int k = 0; k < 4; k++) g.DrawLine(p, x + 3.5f + k * 4.2f, y + 7, x + 5.3f + k * 4.2f, y + 7);
+                g.DrawLine(p, x + 6, y + 12, x + 16, y + 12);
+            }
+            else // screen with a wave
+            {
+                using (GraphicsPath body = Round(new RectangleF(x, y, 22, 14), 2)) g.DrawPath(p, body);
+                g.DrawLine(p, x + 7, y + 18, x + 15, y + 18);
+                g.DrawBezier(p, x + 4, y + 7, x + 9, y - 1, x + 13, y + 15, x + 18, y + 7);
+            }
+        }
+
+        void StartButton(bool running)
+        {
+            RectangleF r = new RectangleF(16, 536, 408, 46);
+            Color face = running ? Color.FromArgb(255, 107, 107) : Accent;
+            bool down = held != null && held.Area == r;
+            if (r.Contains(mouse)) face = Mix(face, Color.White, 0.18f);
+            // Two layers, like the side and top of a keycap.
+            Box(r, 9, Mix(face, Color.Black, 0.45f), Mix(face, Color.Black, 0.45f));
+            RectangleF top = new RectangleF(r.X, r.Y + (down ? 3 : 0), r.Width, r.Height - (down ? 3 : 5));
+            Box(top, 9, face, face);
+            Color ink = Color.FromArgb(10, 16, 14);
+            Write(f.toggle.Text.ToUpper(), big, ink, new RectangleF(top.X + 14, top.Y, top.Width - 14, top.Height), StringAlignment.Center);
+            float cy = top.Y + top.Height / 2;
+            using (SolidBrush b = new SolidBrush(ink))
+            {
+                if (running) g.FillRectangle(b, 142, cy - 7, 14, 14);
+                else g.FillPolygon(b, new PointF[] { new PointF(142, cy - 8), new PointF(156, cy), new PointF(142, cy + 8) });
+            }
+            Add(r, f.Toggle).OnRelease = true;
+        }
+
+        void Footer()
+        {
+            Chip(f.onTop, new RectangleF(16, 592, 99, 24), "On top");
+            Chip(f.sound, new RectangleF(119, 592, 99, 24), "Beep");
+            RectangleF color = new RectangleF(222, 592, 99, 24), old = new RectangleF(325, 592, 99, 24);
+            Key(color, "    " + f.screen.Text, false, true);
+            using (SolidBrush b = new SolidBrush(Accent)) g.FillEllipse(b, color.X + 16, color.Y + 8, 8, 8);
+            Add(color, delegate { f.screen.SelectedIndex = (f.screen.SelectedIndex + 1) % 3; });
+            Key(old, "Classic view", false, true);
+            Add(old, delegate { f.classic.Checked = true; }).OnRelease = true;
+        }
     }
 }
 
