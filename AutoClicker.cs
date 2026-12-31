@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -52,12 +54,49 @@ static class KeyInfo
     }
 }
 
-// Clicks or presses a key on a background thread so the window and hotkey stay responsive.
+// Remembers options between runs as simple name=value lines.
+static class Settings
+{
+    public static string FilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AutoClicker", "settings.txt");
+
+    public static Dictionary<string, string> Load()
+    {
+        Dictionary<string, string> values = new Dictionary<string, string>();
+        try
+        {
+            foreach (string line in File.ReadAllLines(FilePath))
+            {
+                int eq = line.IndexOf('=');
+                if (eq > 0) values[line.Substring(0, eq)] = line.Substring(eq + 1);
+            }
+        }
+        catch (IOException) { }                 // first run, or unreadable: use defaults
+        catch (UnauthorizedAccessException) { }
+        return values;
+    }
+
+    public static void Save(Dictionary<string, string> values)
+    {
+        try
+        {
+            List<string> lines = new List<string>();
+            foreach (KeyValuePair<string, string> v in values) lines.Add(v.Key + "=" + v.Value);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+            File.WriteAllLines(FilePath, lines.ToArray());
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
+// Clicks, presses a key or jiggles the mouse on a background thread so the window and hotkey stay responsive.
 class Clicker
 {
     public int IntervalMs = 100;
     public int Button = 0;          // 0 left, 1 right, 2 middle
     public Keys Key = Keys.None;    // if set, press this key instead of clicking
+    public int Jiggle;              // if above 0, move the mouse this many pixels and back instead
     public bool DoubleClick;
     public long Limit;              // 0 = until stopped
     public Point? Position;         // null = wherever the cursor is
@@ -98,7 +137,7 @@ class Clicker
             long next = 0;
             while (true)
             {
-                if (Key != Keys.None ? PressOnce() : ClickOnce())
+                if (Jiggle > 0 ? JiggleOnce() : Key != Keys.None ? PressOnce() : ClickOnce())
                 {
                     long done = Interlocked.Increment(ref count);
                     if (Limit > 0 && done >= Limit) return;
@@ -110,6 +149,24 @@ class Clicker
             }
         }
         finally { Native.timeEndPeriod(1); }
+    }
+
+    bool JiggleOnce()
+    {
+        Native.POINT start, moved, now;
+        if (!Native.GetCursorPos(out start)) return false;
+        // Move away from the right edge so there is always room.
+        int right = Screen.FromPoint(new Point(start.X, start.Y)).Bounds.Right;
+        int dx = start.X + Jiggle * 2 >= right ? -Jiggle : Jiggle;
+        // Real mouse input, unlike SetCursorPos, counts as activity.
+        Native.mouse_event(0x0001, dx, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(20);
+        Native.GetCursorPos(out moved);
+        Thread.Sleep(50);
+        Native.GetCursorPos(out now);
+        // Put the cursor back, unless the user is moving it.
+        if (now.X == moved.X && now.Y == moved.Y) Native.SetCursorPos(start.X, start.Y);
+        return true;
     }
 
     bool PressOnce()
@@ -152,9 +209,13 @@ class MainForm : Form
 
     readonly Clicker clicker = new Clicker();
     readonly NumericUpDown interval = Num(1, 3600000, 100);
-    readonly ComboBox mode = Combo("Mouse", "Keyboard");
+    readonly ComboBox mode = Combo("Mouse", "Keyboard", "Jiggler");
     readonly Label targetLabel = new Label();
     readonly Button keyButton = new Button();
+    readonly NumericUpDown jiggle = Num(1, 200, 5);
+    readonly NumericUpDown jiggleSeconds = Num(1, 3600, 30);
+    readonly Label unitLabel = new Label();
+    readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
     readonly ComboBox type = Combo("Single", "Double");
     readonly ComboBox hotkey = Combo("F6", "F7", "F8", "F9", "F10");
@@ -176,6 +237,8 @@ class MainForm : Form
     Keys key = Keys.Space;
 
     bool KeyMode { get { return mode.SelectedIndex == 1; } }
+    bool JiggleMode { get { return mode.SelectedIndex == 2; } }
+    string Noun { get { return JiggleMode ? " jiggles" : KeyMode ? " presses" : " clicks"; } }
 
     static NumericUpDown Num(int min, int max, int value)
     {
@@ -224,11 +287,17 @@ class MainForm : Form
         Put(targetLabel, 16, 38, 110, 24);
         Put(button, 130, 38, 90, 24);
         Put(keyButton, 129, 37, 184, 26);
+        Put(jiggle, 130, 38, 90, 24);
+        pixelsLabel.Text = "pixels";
+        pixelsLabel.TextAlign = ContentAlignment.MiddleLeft;
+        Put(pixelsLabel, 226, 38, 90, 24);
         PutLabel("Press type", 16, 72, 110);
         Put(type, 130, 72, 90, 24);
         PutLabel("Repeat every", 16, 106, 110);
         Put(interval, 130, 106, 90, 24);
-        PutLabel("ms", 226, 106, 90);
+        Put(jiggleSeconds, 130, 106, 90, 24);
+        unitLabel.TextAlign = ContentAlignment.MiddleLeft;
+        Put(unitLabel, 226, 106, 90, 24);
         PutLabel("Start/stop key", 16, 140, 110);
         Put(hotkey, 130, 140, 90, 24);
         limited.Text = "Stop after";
@@ -248,6 +317,8 @@ class MainForm : Form
         status.SetBounds(16, 310, 298, 28);
         status.TextAlign = ContentAlignment.MiddleCenter;
         Controls.Add(status);
+
+        LoadSettings();
 
         toggle.Click += delegate { Toggle(); };
         mode.SelectedIndexChanged += delegate { StopCapture(); UpdateEnabled(); };
@@ -278,13 +349,64 @@ class MainForm : Form
 
     void UpdateEnabled()
     {
-        targetLabel.Text = KeyMode ? "Key" : "Mouse button";
-        button.Visible = !KeyMode;
+        targetLabel.Text = JiggleMode ? "Move by" : KeyMode ? "Key" : "Mouse button";
+        button.Visible = !KeyMode && !JiggleMode;
+        jiggle.Visible = pixelsLabel.Visible = jiggleSeconds.Visible = JiggleMode;
+        interval.Visible = !JiggleMode;
+        unitLabel.Text = JiggleMode ? "seconds" : "ms";
+        type.Enabled = !JiggleMode;
         keyButton.Visible = KeyMode;
         keyButton.Text = capturing ? "Press a key..." : KeyInfo.Name(key) + "  (change)";
         limit.Enabled = limited.Checked;
-        useFixed.Enabled = !KeyMode;
-        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && !KeyMode;
+        useFixed.Enabled = !KeyMode && !JiggleMode;
+        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && useFixed.Enabled;
+    }
+
+    // Bad or missing values are ignored, which leaves the default in place.
+    void LoadSettings()
+    {
+        Dictionary<string, string> s = Settings.Load();
+        foreach (KeyValuePair<string, ComboBox> c in Combos())
+        {
+            string text;
+            if (s.TryGetValue(c.Key, out text) && c.Value.Items.Contains(text)) c.Value.SelectedItem = text;
+        }
+        foreach (KeyValuePair<string, NumericUpDown> n in Numbers())
+        {
+            string text; int value;
+            if (s.TryGetValue(n.Key, out text) && int.TryParse(text, out value)
+                && value >= n.Value.Minimum && value <= n.Value.Maximum) n.Value.Value = value;
+        }
+        string v; int k;
+        if (s.TryGetValue("key", out v) && int.TryParse(v, out k) && k > 0 && k < 255) key = (Keys)k;
+        if (s.TryGetValue("limited", out v)) limited.Checked = v == "True";
+        if (s.TryGetValue("fixedSpot", out v)) useFixed.Checked = v == "True";
+    }
+
+    void SaveSettings()
+    {
+        Dictionary<string, string> s = new Dictionary<string, string>();
+        foreach (KeyValuePair<string, ComboBox> c in Combos()) s[c.Key] = c.Value.Text;
+        foreach (KeyValuePair<string, NumericUpDown> n in Numbers()) s[n.Key] = ((int)n.Value.Value).ToString();
+        s["key"] = ((int)key).ToString();
+        s["limited"] = limited.Checked.ToString();
+        s["fixedSpot"] = useFixed.Checked.ToString();
+        Settings.Save(s);
+    }
+
+    Dictionary<string, ComboBox> Combos()
+    {
+        Dictionary<string, ComboBox> d = new Dictionary<string, ComboBox>();
+        d["mode"] = mode; d["button"] = button; d["type"] = type; d["hotkey"] = hotkey;
+        return d;
+    }
+
+    Dictionary<string, NumericUpDown> Numbers()
+    {
+        Dictionary<string, NumericUpDown> d = new Dictionary<string, NumericUpDown>();
+        d["intervalMs"] = interval; d["limit"] = limit; d["x"] = posX; d["y"] = posY;
+        d["jigglePixels"] = jiggle; d["jiggleSeconds"] = jiggleSeconds;
+        return d;
     }
 
     void StopCapture()
@@ -332,7 +454,8 @@ class MainForm : Form
                 return;
             }
             clicker.Key = KeyMode ? key : Keys.None;
-            clicker.IntervalMs = (int)interval.Value;
+            clicker.Jiggle = JiggleMode ? (int)jiggle.Value : 0;
+            clicker.IntervalMs = JiggleMode ? (int)jiggleSeconds.Value * 1000 : (int)interval.Value;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
             clicker.Limit = limited.Checked ? (long)limit.Value : 0;
@@ -352,8 +475,8 @@ class MainForm : Form
         toggle.Text = (running ? "Stop" : "Start") + key;
         if (running && KeyMode && clicker.Count == 0 && Native.GetForegroundWindow() == Handle)
             status.Text = "Now click the window you want keys sent to";
-        else if (running) status.Text = (KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
-        else if (wasRunning) status.Text = "Stopped after " + clicker.Count + (KeyMode ? " presses" : " clicks");
+        else if (running) status.Text = (JiggleMode ? "Jiggling... " : KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
+        else if (wasRunning) status.Text = "Stopped after " + clicker.Count + Noun;
         wasRunning = running;
     }
 
@@ -385,6 +508,7 @@ class MainForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         clicker.Stop();
+        SaveSettings();
         Native.UnregisterHotKey(Handle, HotkeyId);
         base.OnFormClosing(e);
     }
