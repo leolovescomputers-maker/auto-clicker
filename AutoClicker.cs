@@ -313,6 +313,7 @@ partial class MainForm : Form
     readonly CheckBox classic = new CheckBox();             // which interface to show
     readonly ComboBox screen = Combo("Green", "Amber", "Blue"); // modern screen color
     readonly Button modernButton = new Button();
+    readonly Label viewLabel = new Label();
     ModernView modern;
     Size classicSize;
     readonly Label unitLabel = new Label();
@@ -340,7 +341,14 @@ partial class MainForm : Form
     bool KeyMode { get { return mode.SelectedIndex == 1; } }
     bool JiggleMode { get { return mode.SelectedIndex == 2; } }
     bool HoldMode { get { return type.SelectedIndex == 2 && !JiggleMode; } }
-    string Noun { get { return JiggleMode ? " jiggles" : KeyMode ? " presses" : " clicks"; } }
+    string Noun
+    {
+        get
+        {
+            if (clicker.Count == 1) return JiggleMode ? " jiggle" : KeyMode ? " press" : " click";
+            return JiggleMode ? " jiggles" : KeyMode ? " presses" : " clicks";
+        }
+    }
 
     static NumericUpDown Num(int min, int max, int value)
     {
@@ -352,6 +360,7 @@ partial class MainForm : Form
         ComboBox c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         c.Items.AddRange(items);
         c.SelectedIndex = 0;
+        c.DrawItem += DrawItem;
         return c;
     }
 
@@ -373,13 +382,13 @@ partial class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v2.0";
+        Text = "Auto Clicker v2.1";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
 
-        options.SetBounds(0, 8, 330, OptionsHeight);
+        options.SetBounds(0, 8, 330, OptionsHeight - 40); // the last row sits below, on the form
         Controls.Add(options);
 
         PutLabel("Auto-click", 16, 4, 110);
@@ -428,9 +437,14 @@ partial class MainForm : Form
         Put(dark, 132, 378, 54, 24);
         Put(onTop, 190, 378, 64, 24);
         Put(sound, 256, 378, 58, 24);
-        PutLabel("Interface", 16, 412, 110);
+        // Outside the panel, so it still works while the options are locked.
+        viewLabel.Text = "Interface";
+        viewLabel.TextAlign = ContentAlignment.MiddleLeft;
+        viewLabel.SetBounds(16, 420, 110, 24);
+        Controls.Add(viewLabel);
         modernButton.Text = "Switch to modern";
-        Put(modernButton, 129, 411, 184, 26);
+        modernButton.SetBounds(129, 419, 184, 26);
+        Controls.Add(modernButton);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -445,6 +459,7 @@ partial class MainForm : Form
         toggle.Click += delegate { Toggle(); };
         mode.SelectedIndexChanged += delegate { StopCapture(); UpdateEnabled(); };
         keyButton.Click += delegate { StartCapture(); };
+        keyButton.LostFocus += delegate { if (capturing && classic.Checked) StopCapture(); };
         modernButton.Click += delegate { classic.Checked = false; };
         classic.CheckedChanged += delegate { ApplyView(); };
         Deactivate += delegate { StopCapture(); };
@@ -481,6 +496,7 @@ partial class MainForm : Form
         List<Control> all = new List<Control>();
         foreach (Control c in options.Controls) all.Add(c);
         all.Add(toggle);
+        all.Add(modernButton);
         foreach (Control c in all)
         {
             Button b = c as Button;
@@ -494,12 +510,26 @@ partial class MainForm : Form
             }
             else if (list != null || c is NumericUpDown)
             {
-                if (list != null) list.FlatStyle = on ? FlatStyle.Flat : FlatStyle.Standard;
+                if (list != null)
+                {
+                    list.FlatStyle = on ? FlatStyle.Flat : FlatStyle.Standard;
+                    list.DrawMode = on ? DrawMode.OwnerDrawFixed : DrawMode.Normal; // Windows ignores the dark color
+                }
                 c.BackColor = field;
                 c.ForeColor = text;
             }
         }
         if (IsHandleCreated) ApplyTitleBar();
+    }
+
+    static void DrawItem(object sender, DrawItemEventArgs e)
+    {
+        ComboBox list = (ComboBox)sender;
+        bool picked = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+        using (SolidBrush b = new SolidBrush(picked ? Color.FromArgb(80, 80, 80) : list.BackColor)) e.Graphics.FillRectangle(b, e.Bounds);
+        if (e.Index >= 0)
+            TextRenderer.DrawText(e.Graphics, list.Items[e.Index].ToString(), list.Font, e.Bounds,
+                list.Enabled ? list.ForeColor : Color.Gray, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
     }
 
     void ApplyTitleBar()
@@ -586,10 +616,15 @@ partial class MainForm : Form
     {
         bool old = classic.Checked;
         modern.CommitEdit();
-        options.Visible = toggle.Visible = status.Visible = old;
+        if (capturing) StopCapture();
+        options.Visible = toggle.Visible = status.Visible = modernButton.Visible = viewLabel.Visible = old;
         modern.Visible = !old;
         ClientSize = old ? classicSize : modern.Size;
-        if (IsHandleCreated) ApplyTitleBar();
+        if (!IsHandleCreated) return;
+        ApplyTitleBar();
+        // The two windows differ in size, so make sure this one is still on the screen.
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        Location = new Point(Math.Max(area.Left, Math.Min(Left, area.Right - Width)), Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
     }
 
     void StartCapture()
@@ -779,13 +814,14 @@ partial class MainForm
         NumericUpDown editing;
         PointF mouse = new PointF(-1, -1);
         Hit held;
+        int wheel;                  // scrolling not used yet; touchpads send small amounts
         string shown = "";
         Graphics g;
 
         public ModernView(MainForm form)
         {
             f = form;
-            using (Graphics desktop = Graphics.FromHwnd(IntPtr.Zero)) scale = desktop.DpiX / 96f;
+            using (Graphics desktop = Graphics.FromHwnd(IntPtr.Zero)) scale = FitScale(desktop.DpiX / 96f, Screen.PrimaryScreen.WorkingArea.Height - (f.Height - f.ClientSize.Height));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
                 | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
             Size = new Size((int)(W * scale), (int)(H * scale));
@@ -813,6 +849,12 @@ partial class MainForm
                 if (held != null) held.Click();
                 Invalidate();
             };
+        }
+
+        // Follow Windows scaling, but never be taller than the screen.
+        static float FitScale(float wanted, int room)
+        {
+            return Math.Min(wanted, room / (float)H);
         }
 
         Color Accent
@@ -910,6 +952,7 @@ partial class MainForm
             if (e.Button != MouseButtons.Left) return;
             Focus();
             CommitEdit();
+            if (f.capturing) f.StopCapture();
             held = Find(Logical(e));
             if (held != null && !held.OnRelease)
             {
@@ -933,13 +976,24 @@ partial class MainForm
             Invalidate();
         }
 
+        // Another window took the mouse mid-press, so the release will never arrive.
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (Capture) return;
+            repeat.Stop();
+            if (held != null && held.Repeat) held = null;
+        }
+
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             Hit h = Find(Logical(e));
             if (h != null && h.Wheel != null)
             {
-                CommitEdit();
-                h.Wheel(Math.Sign(e.Delta));
+                if (Math.Sign(e.Delta) != Math.Sign(wheel)) wheel = 0;
+                wheel += e.Delta;
+                if (editing != null) CommitEdit();
+                for (; Math.Abs(wheel) >= 120; wheel -= 120 * Math.Sign(wheel)) h.Wheel(Math.Sign(wheel));
                 Invalidate();
             }
             base.OnMouseWheel(e);
@@ -1138,13 +1192,23 @@ partial class MainForm
 
             Color soft = Mix(dark, Accent, 0.62f);
             string cursor = Blink ? "\u2588" : "";
-            RectangleF text = new RectangleF(34, 26, 372, 21);
-            Write("C:\\> " + Command(), mono, Accent, text, StringAlignment.Near); text.Y += 21.5f;
-            Write("     " + Extras(), mono, soft, text, StringAlignment.Near); text.Y += 21.5f;
-            Write("     " + Speed(), mono, soft, text, StringAlignment.Near); text.Y += 21.5f;
+            // Long settings wrap onto a second line instead of being cut off.
+            string extras = Extras().Trim(), more = "";
+            if (extras.Length > 44)
+            {
+                int cut = extras.LastIndexOf(' ', 44);
+                more = extras.Substring(cut + 1);
+                extras = extras.Substring(0, cut);
+            }
+            float step = more == "" ? 21.5f : 17.5f;
+            RectangleF text = new RectangleF(34, more == "" ? 26 : 24, 372, 21);
+            Write("C:\\> " + Command(), mono, Accent, text, StringAlignment.Near); text.Y += step;
+            Write("     " + extras, mono, soft, text, StringAlignment.Near); text.Y += step;
+            if (more != "") { Write("     " + more, mono, soft, text, StringAlignment.Near); text.Y += step; }
+            Write("     " + Speed(), mono, soft, text, StringAlignment.Near); text.Y += step;
             Write("> " + f.status.Text + " " + cursor, mono, Accent, text, StringAlignment.Near);
 
-            Write("AUTO CLICKER 2.0", monoSmall, Dim, new RectangleF(16, 118, 408, 17), StringAlignment.Center);
+            Write("AUTO CLICKER 2.1", monoSmall, Dim, new RectangleF(16, 118, 408, 17), StringAlignment.Center);
             Color led = running ? Accent : Color.FromArgb(96, 105, 118);
             using (SolidBrush glow = new SolidBrush(Color.FromArgb(running ? 70 : 0, Accent))) g.FillEllipse(glow, 398, 121, 12, 12);
             using (SolidBrush b = new SolidBrush(led)) g.FillEllipse(b, 401, 124, 6, 6);
@@ -1181,7 +1245,7 @@ partial class MainForm
             if (f.HoldMode) return "held down until stopped";
             if (f.JiggleMode) return "every " + f.jiggleSeconds.Value + " seconds";
             double each = (double)f.interval.Value + (double)f.randomMs.Value / 2;
-            string rate = each <= 1000 ? (1000 / each).ToString("0.#") + " per second" : (60000 / each).ToString("0.#") + " per minute";
+            string rate = each <= 1000 ? (1000 / each).ToString("0.#") + " per second" : each <= 60000 ? (60000 / each).ToString("0.#") + " per minute" : (3600000 / each).ToString("0.#") + " per hour";
             return "every " + f.interval.Value + " ms, about " + rate;
         }
 
