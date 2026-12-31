@@ -14,6 +14,7 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Start and stop from anywhere with a hotkey (F6 to F10)
 - Stop automatically after a set number of clicks or presses
 - Click wherever the mouse is, or always at a fixed spot
+- Add a random extra wait between presses so the timing is not perfectly even
 - Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use
@@ -39,7 +40,6 @@ Keys go to whichever window is active, so stop it before switching to something 
 3. Press **F6** to start and **F6** again to stop.
 
 The pointer moves slightly and goes straight back. It never clicks in this mode.
-Made by Claude code. 
 
 ## Good to know
 

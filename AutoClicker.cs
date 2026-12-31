@@ -94,6 +94,7 @@ static class Settings
 class Clicker
 {
     public int IntervalMs = 100;
+    public int RandomMs;            // up to this much extra wait, chosen each time
     public int Button = 0;          // 0 left, 1 right, 2 middle
     public Keys Key = Keys.None;    // if set, press this key instead of clicking
     public int Jiggle;              // if above 0, move the mouse this many pixels and back instead
@@ -108,6 +109,7 @@ class Clicker
     readonly ManualResetEvent stop = new ManualResetEvent(true);
     Thread thread;
     long count;
+    readonly Random random = new Random();
 
     public long Count { get { return Interlocked.Read(ref count); } }
     public bool Running { get { return thread != null && thread.IsAlive; } }
@@ -143,7 +145,7 @@ class Clicker
                     if (Limit > 0 && done >= Limit) return;
                 }
                 // Schedule from the clock so delays don't add up; don't burst to catch up.
-                next = Math.Max(next + IntervalMs, clock.ElapsedMilliseconds);
+                next = Math.Max(next + IntervalMs + random.Next(RandomMs + 1), clock.ElapsedMilliseconds);
                 int wait = (int)Math.Max(1, next - clock.ElapsedMilliseconds);
                 if (stop.WaitOne(wait)) return;
             }
@@ -205,6 +207,8 @@ class Clicker
 class MainForm : Form
 {
     const int HotkeyId = 1;
+    const int Rows = 8;
+    const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
     readonly Clicker clicker = new Clicker();
@@ -214,6 +218,7 @@ class MainForm : Form
     readonly Button keyButton = new Button();
     readonly NumericUpDown jiggle = Num(1, 200, 5);
     readonly NumericUpDown jiggleSeconds = Num(1, 3600, 30);
+    readonly NumericUpDown randomMs = Num(0, 60000, 0);
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -271,14 +276,14 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker";
-        ClientSize = new Size(330, 346);
+        Text = "Auto Clicker v1.3";
+        ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
 
-        options.SetBounds(0, 8, 330, 246);
+        options.SetBounds(0, 8, 330, OptionsHeight);
         Controls.Add(options);
 
         PutLabel("Auto-click", 16, 4, 110);
@@ -310,11 +315,14 @@ class MainForm : Form
         Put(posY, 194, 208, 60, 24);
         pick.Text = "Pick";
         Put(pick, 260, 207, 54, 26);
+        PutLabel("Random extra", 16, 242, 110);
+        Put(randomMs, 130, 242, 90, 24);
+        PutLabel("ms", 226, 242, 90);
 
-        toggle.SetBounds(16, 262, 298, 42);
+        toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
         Controls.Add(toggle);
-        status.SetBounds(16, 310, 298, 28);
+        status.SetBounds(16, OptionsHeight + 64, 298, 28);
         status.TextAlign = ContentAlignment.MiddleCenter;
         Controls.Add(status);
 
@@ -406,6 +414,7 @@ class MainForm : Form
         Dictionary<string, NumericUpDown> d = new Dictionary<string, NumericUpDown>();
         d["intervalMs"] = interval; d["limit"] = limit; d["x"] = posX; d["y"] = posY;
         d["jigglePixels"] = jiggle; d["jiggleSeconds"] = jiggleSeconds;
+        d["randomMs"] = randomMs;
         return d;
     }
 
@@ -456,6 +465,7 @@ class MainForm : Form
             clicker.Key = KeyMode ? key : Keys.None;
             clicker.Jiggle = JiggleMode ? (int)jiggle.Value : 0;
             clicker.IntervalMs = JiggleMode ? (int)jiggleSeconds.Value * 1000 : (int)interval.Value;
+            clicker.RandomMs = (int)randomMs.Value;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
             clicker.Limit = limited.Checked ? (long)limit.Value : 0;
