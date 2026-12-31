@@ -15,6 +15,7 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Stop automatically after a set number of clicks or presses
 - Click wherever the mouse is, or always at a fixed spot
 - Add a random extra wait between presses so the timing is not perfectly even
+- Hold a key or mouse button down until you stop it (**Press type: Hold**)
 - Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use

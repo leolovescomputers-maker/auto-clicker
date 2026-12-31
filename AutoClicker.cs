@@ -99,6 +99,7 @@ class Clicker
     public Keys Key = Keys.None;    // if set, press this key instead of clicking
     public int Jiggle;              // if above 0, move the mouse this many pixels and back instead
     public bool DoubleClick;
+    public bool Hold;               // keep it held down until stopped
     public long Limit;              // 0 = until stopped
     public Point? Position;         // null = wherever the cursor is
     public IntPtr OwnWindow;        // never click or type into our own window
@@ -135,6 +136,7 @@ class Clicker
         Native.timeBeginPeriod(1);
         try
         {
+            if (Hold) { RunHold(); return; }
             Stopwatch clock = Stopwatch.StartNew();
             long next = 0;
             while (true)
@@ -151,6 +153,59 @@ class Clicker
             }
         }
         finally { Native.timeEndPeriod(1); }
+    }
+
+    void RunHold()
+    {
+        Stopwatch clock = Stopwatch.StartNew();
+        bool down = false;
+        long repeatAt = 0;
+        if (Key == Keys.None && Position.HasValue) Native.SetCursorPos(Position.Value.X, Position.Value.Y);
+        try
+        {
+            do
+            {
+                bool own = OnOwnWindow();
+                if (own && down)
+                {
+                    // Let go over our own window so Stop can be clicked.
+                    Send(false);
+                    down = false;
+                }
+                else if (!own && !down)
+                {
+                    Send(true);
+                    down = true;
+                    Interlocked.Exchange(ref count, 1);
+                    repeatAt = clock.ElapsedMilliseconds + 500;
+                }
+                else if (down && Key != Keys.None && clock.ElapsedMilliseconds >= repeatAt)
+                {
+                    Send(true); // repeat like a real held key
+                    repeatAt = clock.ElapsedMilliseconds + 33;
+                }
+            } while (!stop.WaitOne(10));
+        }
+        finally { if (down) Send(false); }
+    }
+
+    bool OnOwnWindow()
+    {
+        if (Key != Keys.None) return Native.GetForegroundWindow() == OwnWindow;
+        Native.POINT p;
+        return !Native.GetCursorPos(out p) || Native.GetAncestor(Native.WindowFromPoint(p), 2) == OwnWindow;
+    }
+
+    void Send(bool down)
+    {
+        if (Key != Keys.None) SendKey(Key, down);
+        else Native.mouse_event(down ? Down[Button] : Up[Button], 0, 0, 0, UIntPtr.Zero);
+    }
+
+    static void SendKey(Keys key, bool down)
+    {
+        uint flags = (KeyInfo.IsExtended(key) ? 1u : 0u) | (down ? 0u : 2u);
+        Native.keybd_event((byte)key, KeyInfo.Scan(key), flags, UIntPtr.Zero);
     }
 
     bool JiggleOnce()
@@ -222,7 +277,7 @@ class MainForm : Form
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
-    readonly ComboBox type = Combo("Single", "Double");
+    readonly ComboBox type = Combo("Single", "Double", "Hold");
     readonly ComboBox hotkey = Combo("F6", "F7", "F8", "F9", "F10");
     readonly CheckBox limited = new CheckBox();
     readonly NumericUpDown limit = Num(1, 1000000000, 100);
@@ -243,6 +298,7 @@ class MainForm : Form
 
     bool KeyMode { get { return mode.SelectedIndex == 1; } }
     bool JiggleMode { get { return mode.SelectedIndex == 2; } }
+    bool HoldMode { get { return type.SelectedIndex == 2 && !JiggleMode; } }
     string Noun { get { return JiggleMode ? " jiggles" : KeyMode ? " presses" : " clicks"; } }
 
     static NumericUpDown Num(int min, int max, int value)
@@ -276,7 +332,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.3";
+        Text = "Auto Clicker v1.4";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -336,6 +392,7 @@ class MainForm : Form
             keyButton.Text = "Press a key...";
         };
         Deactivate += delegate { StopCapture(); };
+        type.SelectedIndexChanged += delegate { UpdateEnabled(); };
         hotkey.SelectedIndexChanged += delegate { BindHotkey(); };
         limited.CheckedChanged += delegate { UpdateEnabled(); };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
@@ -365,7 +422,8 @@ class MainForm : Form
         type.Enabled = !JiggleMode;
         keyButton.Visible = KeyMode;
         keyButton.Text = capturing ? "Press a key..." : KeyInfo.Name(key) + "  (change)";
-        limit.Enabled = limited.Checked;
+        interval.Enabled = randomMs.Enabled = limited.Enabled = !HoldMode;
+        limit.Enabled = limited.Checked && !HoldMode;
         useFixed.Enabled = !KeyMode && !JiggleMode;
         posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && useFixed.Enabled;
     }
@@ -468,6 +526,7 @@ class MainForm : Form
             clicker.RandomMs = (int)randomMs.Value;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
+            clicker.Hold = HoldMode;
             clicker.Limit = limited.Checked ? (long)limit.Value : 0;
             clicker.Position = useFixed.Checked ? new Point((int)posX.Value, (int)posY.Value) : (Point?)null;
             clicker.OwnWindow = Handle;
@@ -485,7 +544,9 @@ class MainForm : Form
         toggle.Text = (running ? "Stop" : "Start") + key;
         if (running && KeyMode && clicker.Count == 0 && Native.GetForegroundWindow() == Handle)
             status.Text = "Now click the window you want keys sent to";
+        else if (running && HoldMode) status.Text = "Holding down...";
         else if (running) status.Text = (JiggleMode ? "Jiggling... " : KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
+        else if (wasRunning && HoldMode) status.Text = "Stopped holding";
         else if (wasRunning) status.Text = "Stopped after " + clicker.Count + Noun;
         wasRunning = running;
     }
