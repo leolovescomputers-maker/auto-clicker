@@ -99,6 +99,7 @@ class Clicker
     public Keys Key = Keys.None;    // if set, press this key instead of clicking
     public int Jiggle;              // if above 0, move the mouse this many pixels and back instead
     public bool DoubleClick;
+    public Keys[] Modifiers = new Keys[0];  // held down around each press
     public bool Hold;               // keep it held down until stopped
     public long Limit;              // 0 = until stopped
     public Point? Position;         // null = wherever the cursor is
@@ -170,10 +171,12 @@ class Clicker
                 {
                     // Let go over our own window so Stop can be clicked.
                     Send(false);
+                    SendModifiers(false);
                     down = false;
                 }
                 else if (!own && !down)
                 {
+                    SendModifiers(true);
                     Send(true);
                     down = true;
                     Interlocked.Exchange(ref count, 1);
@@ -186,7 +189,7 @@ class Clicker
                 }
             } while (!stop.WaitOne(10));
         }
-        finally { if (down) Send(false); }
+        finally { if (down) { Send(false); SendModifiers(false); } }
     }
 
     bool OnOwnWindow()
@@ -200,6 +203,11 @@ class Clicker
     {
         if (Key != Keys.None) SendKey(Key, down);
         else Native.mouse_event(down ? Down[Button] : Up[Button], 0, 0, 0, UIntPtr.Zero);
+    }
+
+    void SendModifiers(bool down)
+    {
+        foreach (Keys m in Modifiers) SendKey(m, down);
     }
 
     static void SendKey(Keys key, bool down)
@@ -234,6 +242,7 @@ class Clicker
         int hold = Math.Min(20, IntervalMs / (times * 2));
         byte vk = (byte)Key, scan = KeyInfo.Scan(Key);
         uint ext = KeyInfo.IsExtended(Key) ? 1u : 0u;
+        SendModifiers(true);
         for (int i = 0; i < times; i++)
         {
             if (i > 0 && hold > 0) Thread.Sleep(hold);
@@ -241,6 +250,7 @@ class Clicker
             if (hold > 0) Thread.Sleep(hold);
             Native.keybd_event(vk, scan, ext | 2, UIntPtr.Zero);
         }
+        SendModifiers(false);
         return true;
     }
 
@@ -250,11 +260,13 @@ class Clicker
         Native.POINT p;
         if (!Native.GetCursorPos(out p)) return false;
         if (Native.GetAncestor(Native.WindowFromPoint(p), 2) == OwnWindow) return false;
+        SendModifiers(true);
         for (int i = 0; i < (DoubleClick ? 2 : 1); i++)
         {
             Native.mouse_event(Down[Button], 0, 0, 0, UIntPtr.Zero);
             Native.mouse_event(Up[Button], 0, 0, 0, UIntPtr.Zero);
         }
+        SendModifiers(false);
         return true;
     }
 }
@@ -262,7 +274,7 @@ class Clicker
 class MainForm : Form
 {
     const int HotkeyId = 1;
-    const int Rows = 8;
+    const int Rows = 9;
     const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
@@ -274,6 +286,9 @@ class MainForm : Form
     readonly NumericUpDown jiggle = Num(1, 200, 5);
     readonly NumericUpDown jiggleSeconds = Num(1, 3600, 30);
     readonly NumericUpDown randomMs = Num(0, 60000, 0);
+    readonly CheckBox ctrl = new CheckBox { Text = "Ctrl" };
+    readonly CheckBox shift = new CheckBox { Text = "Shift" };
+    readonly CheckBox alt = new CheckBox { Text = "Alt" };
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -332,7 +347,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.4";
+        Text = "Auto Clicker v1.5";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -374,6 +389,10 @@ class MainForm : Form
         PutLabel("Random extra", 16, 242, 110);
         Put(randomMs, 130, 242, 90, 24);
         PutLabel("ms", 226, 242, 90);
+        PutLabel("Together with", 16, 276, 110);
+        Put(ctrl, 132, 276, 54, 24);
+        Put(shift, 190, 276, 58, 24);
+        Put(alt, 252, 276, 54, 24);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -419,7 +438,7 @@ class MainForm : Form
         jiggle.Visible = pixelsLabel.Visible = jiggleSeconds.Visible = JiggleMode;
         interval.Visible = !JiggleMode;
         unitLabel.Text = JiggleMode ? "seconds" : "ms";
-        type.Enabled = !JiggleMode;
+        type.Enabled = ctrl.Enabled = shift.Enabled = alt.Enabled = !JiggleMode;
         keyButton.Visible = KeyMode;
         keyButton.Text = capturing ? "Press a key..." : KeyInfo.Name(key) + "  (change)";
         interval.Enabled = randomMs.Enabled = limited.Enabled = !HoldMode;
@@ -445,8 +464,8 @@ class MainForm : Form
         }
         string v; int k;
         if (s.TryGetValue("key", out v) && int.TryParse(v, out k) && k > 0 && k < 255) key = (Keys)k;
-        if (s.TryGetValue("limited", out v)) limited.Checked = v == "True";
-        if (s.TryGetValue("fixedSpot", out v)) useFixed.Checked = v == "True";
+        foreach (KeyValuePair<string, CheckBox> c in Checks())
+            if (s.TryGetValue(c.Key, out v)) c.Value.Checked = v == "True";
     }
 
     void SaveSettings()
@@ -455,8 +474,7 @@ class MainForm : Form
         foreach (KeyValuePair<string, ComboBox> c in Combos()) s[c.Key] = c.Value.Text;
         foreach (KeyValuePair<string, NumericUpDown> n in Numbers()) s[n.Key] = ((int)n.Value.Value).ToString();
         s["key"] = ((int)key).ToString();
-        s["limited"] = limited.Checked.ToString();
-        s["fixedSpot"] = useFixed.Checked.ToString();
+        foreach (KeyValuePair<string, CheckBox> c in Checks()) s[c.Key] = c.Value.Checked.ToString();
         Settings.Save(s);
     }
 
@@ -464,6 +482,14 @@ class MainForm : Form
     {
         Dictionary<string, ComboBox> d = new Dictionary<string, ComboBox>();
         d["mode"] = mode; d["button"] = button; d["type"] = type; d["hotkey"] = hotkey;
+        return d;
+    }
+
+    Dictionary<string, CheckBox> Checks()
+    {
+        Dictionary<string, CheckBox> d = new Dictionary<string, CheckBox>();
+        d["limited"] = limited; d["fixedSpot"] = useFixed;
+        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt;
         return d;
     }
 
@@ -527,6 +553,15 @@ class MainForm : Form
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
             clicker.Hold = HoldMode;
+            List<Keys> together = new List<Keys>();
+            uint mods = 0;
+            if (ctrl.Checked) { together.Add(Keys.LControlKey); mods |= 2; }
+            if (shift.Checked) { together.Add(Keys.LShiftKey); mods |= 4; }
+            if (alt.Checked) { together.Add(Keys.LMenu); mods |= 1; }
+            clicker.Modifiers = together.ToArray();
+            // While we hold Ctrl, F6 arrives as Ctrl+F6, so listen for that too.
+            Native.UnregisterHotKey(Handle, HotkeyId + 1);
+            if (mods != 0 && !JiggleMode) Native.RegisterHotKey(Handle, HotkeyId + 1, 0x4000 | mods, HotkeyCode);
             clicker.Limit = limited.Checked ? (long)limit.Value : 0;
             clicker.Position = useFixed.Checked ? new Point((int)posX.Value, (int)posY.Value) : (Point?)null;
             clicker.OwnWindow = Handle;
@@ -548,14 +583,16 @@ class MainForm : Form
         else if (running) status.Text = (JiggleMode ? "Jiggling... " : KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
         else if (wasRunning && HoldMode) status.Text = "Stopped holding";
         else if (wasRunning) status.Text = "Stopped after " + clicker.Count + Noun;
+        if (wasRunning && !running) Native.UnregisterHotKey(Handle, HotkeyId + 1);
         wasRunning = running;
     }
+
+    uint HotkeyCode { get { return (uint)(Keys)Enum.Parse(typeof(Keys), hotkey.Text); } }
 
     void BindHotkey()
     {
         Native.UnregisterHotKey(Handle, HotkeyId);
-        uint vk = (uint)(Keys)Enum.Parse(typeof(Keys), hotkey.Text);
-        hotkeyOk = Native.RegisterHotKey(Handle, HotkeyId, 0x4000, vk); // no auto-repeat
+        hotkeyOk = Native.RegisterHotKey(Handle, HotkeyId, 0x4000, HotkeyCode); // no auto-repeat
         status.Text = hotkeyOk ? "Ready" : hotkey.Text + " is used by another app, pick another key";
         RefreshState();
     }
