@@ -25,6 +25,7 @@ static class Native
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetKeyNameText(int lParam, StringBuilder name, int size);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
 }
@@ -286,7 +287,7 @@ class Clicker
 class MainForm : Form
 {
     const int HotkeyId = 1;
-    const int Rows = 11;
+    const int Rows = 12;
     const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
@@ -304,6 +305,7 @@ class MainForm : Form
     readonly NumericUpDown startDelay = Num(0, 3600, 0);
     readonly CheckBox timed = new CheckBox { Text = "Time limit" };
     readonly NumericUpDown minutes = Num(1, 1440, 10);
+    readonly CheckBox dark = new CheckBox { Text = "Dark" };
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -362,7 +364,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.7";
+        Text = "Auto Clicker v1.8";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -414,6 +416,8 @@ class MainForm : Form
         Put(timed, 18, 344, 110, 24);
         Put(minutes, 130, 344, 90, 24);
         PutLabel("minutes", 226, 344, 90);
+        PutLabel("App options", 16, 378, 110);
+        Put(dark, 132, 378, 54, 24);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -436,6 +440,7 @@ class MainForm : Form
         hotkey.SelectedIndexChanged += delegate { BindHotkey(); };
         limited.CheckedChanged += delegate { UpdateEnabled(); };
         timed.CheckedChanged += delegate { UpdateEnabled(); };
+        dark.CheckedChanged += delegate { ApplyTheme(); };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
         pick.Click += delegate
         {
@@ -449,8 +454,47 @@ class MainForm : Form
         refresh.Tick += delegate { RefreshState(); };
         refresh.Start();
         UpdateEnabled();
+        ApplyTheme();
         ResumeLayout(false);
         PerformAutoScale();
+    }
+
+    void ApplyTheme()
+    {
+        bool on = dark.Checked;
+        Color text = on ? Color.FromArgb(235, 235, 235) : SystemColors.ControlText;
+        Color field = on ? Color.FromArgb(51, 51, 51) : SystemColors.Window;
+        BackColor = on ? Color.FromArgb(32, 32, 32) : SystemColors.Control;
+        ForeColor = text;
+        List<Control> all = new List<Control>();
+        foreach (Control c in options.Controls) all.Add(c);
+        all.Add(toggle);
+        foreach (Control c in all)
+        {
+            Button b = c as Button;
+            ComboBox list = c as ComboBox;
+            if (b != null)
+            {
+                b.FlatStyle = on ? FlatStyle.Flat : FlatStyle.Standard;
+                b.BackColor = on ? field : SystemColors.Control;
+                b.ForeColor = text;
+                b.UseVisualStyleBackColor = !on;
+            }
+            else if (list != null || c is NumericUpDown)
+            {
+                if (list != null) list.FlatStyle = on ? FlatStyle.Flat : FlatStyle.Standard;
+                c.BackColor = field;
+                c.ForeColor = text;
+            }
+        }
+        if (IsHandleCreated) ApplyTitleBar();
+    }
+
+    void ApplyTitleBar()
+    {
+        int on = dark.Checked ? 1 : 0;
+        try { Native.DwmSetWindowAttribute(Handle, 20, ref on, 4); } // ignored by older Windows
+        catch (DllNotFoundException) { }
     }
 
     void UpdateEnabled()
@@ -512,7 +556,7 @@ class MainForm : Form
     {
         Dictionary<string, CheckBox> d = new Dictionary<string, CheckBox>();
         d["limited"] = limited; d["fixedSpot"] = useFixed;
-        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed;
+        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed; d["dark"] = dark;
         return d;
     }
 
@@ -626,6 +670,7 @@ class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ApplyTitleBar();
         BindHotkey();
     }
 

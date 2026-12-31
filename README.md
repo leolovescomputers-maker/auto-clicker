@@ -19,6 +19,7 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Press combinations by adding Ctrl, Shift or Alt, such as Ctrl+C or Shift+click
 - Start delay: count down before starting, so you have time to switch windows
 - Time limit: stop automatically after a set number of minutes
+- Dark mode
 - Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use
