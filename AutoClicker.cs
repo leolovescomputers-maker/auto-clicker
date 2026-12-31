@@ -102,6 +102,7 @@ class Clicker
     public Keys[] Modifiers = new Keys[0];  // held down around each press
     public bool Hold;               // keep it held down until stopped
     public long Limit;              // 0 = until stopped
+    public int DelaySeconds;        // wait this long before starting
     public Point? Position;         // null = wherever the cursor is
     public IntPtr OwnWindow;        // never click or type into our own window
 
@@ -111,15 +112,19 @@ class Clicker
     readonly ManualResetEvent stop = new ManualResetEvent(true);
     Thread thread;
     long count;
+    volatile int secondsLeft;
     readonly Random random = new Random();
 
     public long Count { get { return Interlocked.Read(ref count); } }
     public bool Running { get { return thread != null && thread.IsAlive; } }
 
+    public int SecondsLeft { get { return secondsLeft; } }
+
     public void Start()
     {
         if (Running) return;
         Interlocked.Exchange(ref count, 0);
+        secondsLeft = DelaySeconds;
         stop.Reset();
         thread = new Thread(Run);
         thread.IsBackground = true;
@@ -137,6 +142,11 @@ class Clicker
         Native.timeBeginPeriod(1);
         try
         {
+            while (secondsLeft > 0)
+            {
+                if (stop.WaitOne(1000)) return;
+                secondsLeft--;
+            }
             if (Hold) { RunHold(); return; }
             Stopwatch clock = Stopwatch.StartNew();
             long next = 0;
@@ -274,7 +284,7 @@ class Clicker
 class MainForm : Form
 {
     const int HotkeyId = 1;
-    const int Rows = 9;
+    const int Rows = 10;
     const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
@@ -289,6 +299,7 @@ class MainForm : Form
     readonly CheckBox ctrl = new CheckBox { Text = "Ctrl" };
     readonly CheckBox shift = new CheckBox { Text = "Shift" };
     readonly CheckBox alt = new CheckBox { Text = "Alt" };
+    readonly NumericUpDown startDelay = Num(0, 3600, 0);
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -347,7 +358,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.5";
+        Text = "Auto Clicker v1.6";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -393,6 +404,9 @@ class MainForm : Form
         Put(ctrl, 132, 276, 54, 24);
         Put(shift, 190, 276, 58, 24);
         Put(alt, 252, 276, 54, 24);
+        PutLabel("Start delay", 16, 310, 110);
+        Put(startDelay, 130, 310, 90, 24);
+        PutLabel("seconds", 226, 310, 90);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -498,7 +512,7 @@ class MainForm : Form
         Dictionary<string, NumericUpDown> d = new Dictionary<string, NumericUpDown>();
         d["intervalMs"] = interval; d["limit"] = limit; d["x"] = posX; d["y"] = posY;
         d["jigglePixels"] = jiggle; d["jiggleSeconds"] = jiggleSeconds;
-        d["randomMs"] = randomMs;
+        d["randomMs"] = randomMs; d["startDelay"] = startDelay;
         return d;
     }
 
@@ -550,6 +564,7 @@ class MainForm : Form
             clicker.Jiggle = JiggleMode ? (int)jiggle.Value : 0;
             clicker.IntervalMs = JiggleMode ? (int)jiggleSeconds.Value * 1000 : (int)interval.Value;
             clicker.RandomMs = (int)randomMs.Value;
+            clicker.DelaySeconds = (int)startDelay.Value;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
             clicker.Hold = HoldMode;
@@ -577,7 +592,8 @@ class MainForm : Form
         options.Enabled = !running;
         string key = hotkeyOk ? " (" + hotkey.Text + ")" : "";
         toggle.Text = (running ? "Stop" : "Start") + key;
-        if (running && KeyMode && clicker.Count == 0 && Native.GetForegroundWindow() == Handle)
+        if (running && clicker.SecondsLeft > 0) status.Text = "Starting in " + clicker.SecondsLeft + "...";
+        else if (running && KeyMode && clicker.Count == 0 && Native.GetForegroundWindow() == Handle)
             status.Text = "Now click the window you want keys sent to";
         else if (running && HoldMode) status.Text = "Holding down...";
         else if (running) status.Text = (JiggleMode ? "Jiggling... " : KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;

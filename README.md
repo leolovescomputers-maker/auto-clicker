@@ -17,6 +17,7 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Add a random extra wait between presses so the timing is not perfectly even
 - Hold a key or mouse button down until you stop it (**Press type: Hold**)
 - Press combinations by adding Ctrl, Shift or Alt, such as Ctrl+C or Shift+click
+- Start delay: count down before starting, so you have time to switch windows
 - Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use
