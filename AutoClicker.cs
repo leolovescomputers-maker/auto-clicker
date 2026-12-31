@@ -103,6 +103,7 @@ class Clicker
     public bool Hold;               // keep it held down until stopped
     public long Limit;              // 0 = until stopped
     public int DelaySeconds;        // wait this long before starting
+    public long MaxMs;              // stop after this long, 0 = no time limit
     public Point? Position;         // null = wherever the cursor is
     public IntPtr OwnWindow;        // never click or type into our own window
 
@@ -150,7 +151,7 @@ class Clicker
             if (Hold) { RunHold(); return; }
             Stopwatch clock = Stopwatch.StartNew();
             long next = 0;
-            while (true)
+            while (MaxMs == 0 || clock.ElapsedMilliseconds < MaxMs)
             {
                 if (Jiggle > 0 ? JiggleOnce() : Key != Keys.None ? PressOnce() : ClickOnce())
                 {
@@ -160,6 +161,7 @@ class Clicker
                 // Schedule from the clock so delays don't add up; don't burst to catch up.
                 next = Math.Max(next + IntervalMs + random.Next(RandomMs + 1), clock.ElapsedMilliseconds);
                 int wait = (int)Math.Max(1, next - clock.ElapsedMilliseconds);
+                if (MaxMs > 0) wait = (int)Math.Max(1, Math.Min(wait, MaxMs - clock.ElapsedMilliseconds));
                 if (stop.WaitOne(wait)) return;
             }
         }
@@ -197,7 +199,7 @@ class Clicker
                     Send(true); // repeat like a real held key
                     repeatAt = clock.ElapsedMilliseconds + 33;
                 }
-            } while (!stop.WaitOne(10));
+            } while ((MaxMs == 0 || clock.ElapsedMilliseconds < MaxMs) && !stop.WaitOne(10));
         }
         finally { if (down) { Send(false); SendModifiers(false); } }
     }
@@ -284,7 +286,7 @@ class Clicker
 class MainForm : Form
 {
     const int HotkeyId = 1;
-    const int Rows = 10;
+    const int Rows = 11;
     const int OptionsHeight = Rows * 34 + 8;
     const int WM_HOTKEY = 0x0312;
 
@@ -300,6 +302,8 @@ class MainForm : Form
     readonly CheckBox shift = new CheckBox { Text = "Shift" };
     readonly CheckBox alt = new CheckBox { Text = "Alt" };
     readonly NumericUpDown startDelay = Num(0, 3600, 0);
+    readonly CheckBox timed = new CheckBox { Text = "Time limit" };
+    readonly NumericUpDown minutes = Num(1, 1440, 10);
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -358,7 +362,7 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.6";
+        Text = "Auto Clicker v1.7";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -407,6 +411,9 @@ class MainForm : Form
         PutLabel("Start delay", 16, 310, 110);
         Put(startDelay, 130, 310, 90, 24);
         PutLabel("seconds", 226, 310, 90);
+        Put(timed, 18, 344, 110, 24);
+        Put(minutes, 130, 344, 90, 24);
+        PutLabel("minutes", 226, 344, 90);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -428,6 +435,7 @@ class MainForm : Form
         type.SelectedIndexChanged += delegate { UpdateEnabled(); };
         hotkey.SelectedIndexChanged += delegate { BindHotkey(); };
         limited.CheckedChanged += delegate { UpdateEnabled(); };
+        timed.CheckedChanged += delegate { UpdateEnabled(); };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
         pick.Click += delegate
         {
@@ -455,6 +463,7 @@ class MainForm : Form
         type.Enabled = ctrl.Enabled = shift.Enabled = alt.Enabled = !JiggleMode;
         keyButton.Visible = KeyMode;
         keyButton.Text = capturing ? "Press a key..." : KeyInfo.Name(key) + "  (change)";
+        minutes.Enabled = timed.Checked;
         interval.Enabled = randomMs.Enabled = limited.Enabled = !HoldMode;
         limit.Enabled = limited.Checked && !HoldMode;
         useFixed.Enabled = !KeyMode && !JiggleMode;
@@ -503,7 +512,7 @@ class MainForm : Form
     {
         Dictionary<string, CheckBox> d = new Dictionary<string, CheckBox>();
         d["limited"] = limited; d["fixedSpot"] = useFixed;
-        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt;
+        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed;
         return d;
     }
 
@@ -512,7 +521,7 @@ class MainForm : Form
         Dictionary<string, NumericUpDown> d = new Dictionary<string, NumericUpDown>();
         d["intervalMs"] = interval; d["limit"] = limit; d["x"] = posX; d["y"] = posY;
         d["jigglePixels"] = jiggle; d["jiggleSeconds"] = jiggleSeconds;
-        d["randomMs"] = randomMs; d["startDelay"] = startDelay;
+        d["randomMs"] = randomMs; d["startDelay"] = startDelay; d["minutes"] = minutes;
         return d;
     }
 
@@ -565,6 +574,7 @@ class MainForm : Form
             clicker.IntervalMs = JiggleMode ? (int)jiggleSeconds.Value * 1000 : (int)interval.Value;
             clicker.RandomMs = (int)randomMs.Value;
             clicker.DelaySeconds = (int)startDelay.Value;
+            clicker.MaxMs = timed.Checked ? (long)minutes.Value * 60000 : 0;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
             clicker.Hold = HoldMode;
