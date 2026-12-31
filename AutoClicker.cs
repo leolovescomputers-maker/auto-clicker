@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -18,19 +19,49 @@ static class Native
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetKeyNameText(int lParam, StringBuilder name, int size);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
 }
 
-// Clicks on a background thread so the window and hotkey stay responsive.
+static class KeyInfo
+{
+    // Keys that share a scan code with the number pad and need the "extended" flag.
+    public static bool IsExtended(Keys key)
+    {
+        switch (key)
+        {
+            case Keys.Left: case Keys.Right: case Keys.Up: case Keys.Down:
+            case Keys.Home: case Keys.End: case Keys.PageUp: case Keys.PageDown:
+            case Keys.Insert: case Keys.Delete: case Keys.Divide: case Keys.NumLock:
+                return true;
+        }
+        return false;
+    }
+
+    public static byte Scan(Keys key) { return (byte)Native.MapVirtualKey((uint)key, 0); }
+
+    public static string Name(Keys key)
+    {
+        StringBuilder name = new StringBuilder(64);
+        int code = (Scan(key) << 16) | (IsExtended(key) ? 1 << 24 : 0);
+        return Native.GetKeyNameText(code, name, name.Capacity) > 0 ? name.ToString() : key.ToString();
+    }
+}
+
+// Clicks or presses a key on a background thread so the window and hotkey stay responsive.
 class Clicker
 {
     public int IntervalMs = 100;
     public int Button = 0;          // 0 left, 1 right, 2 middle
+    public Keys Key = Keys.None;    // if set, press this key instead of clicking
     public bool DoubleClick;
     public long Limit;              // 0 = until stopped
     public Point? Position;         // null = wherever the cursor is
-    public IntPtr OwnWindow;        // never click our own window
+    public IntPtr OwnWindow;        // never click or type into our own window
 
     static readonly uint[] Down = { 0x0002, 0x0008, 0x0020 };
     static readonly uint[] Up = { 0x0004, 0x0010, 0x0040 };
@@ -67,7 +98,7 @@ class Clicker
             long next = 0;
             while (true)
             {
-                if (ClickOnce())
+                if (Key != Keys.None ? PressOnce() : ClickOnce())
                 {
                     long done = Interlocked.Increment(ref count);
                     if (Limit > 0 && done >= Limit) return;
@@ -79,6 +110,24 @@ class Clicker
             }
         }
         finally { Native.timeEndPeriod(1); }
+    }
+
+    bool PressOnce()
+    {
+        if (Native.GetForegroundWindow() == OwnWindow) return false;
+        int times = DoubleClick ? 2 : 1;
+        // Hold the key briefly: many games miss a press that is released at once.
+        int hold = Math.Min(20, IntervalMs / (times * 2));
+        byte vk = (byte)Key, scan = KeyInfo.Scan(Key);
+        uint ext = KeyInfo.IsExtended(Key) ? 1u : 0u;
+        for (int i = 0; i < times; i++)
+        {
+            if (i > 0 && hold > 0) Thread.Sleep(hold);
+            Native.keybd_event(vk, scan, ext, UIntPtr.Zero);
+            if (hold > 0) Thread.Sleep(hold);
+            Native.keybd_event(vk, scan, ext | 2, UIntPtr.Zero);
+        }
+        return true;
     }
 
     bool ClickOnce()
@@ -103,6 +152,9 @@ class MainForm : Form
 
     readonly Clicker clicker = new Clicker();
     readonly NumericUpDown interval = Num(1, 3600000, 100);
+    readonly ComboBox mode = Combo("Mouse", "Keyboard");
+    readonly Label targetLabel = new Label();
+    readonly Button keyButton = new Button();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
     readonly ComboBox type = Combo("Single", "Double");
     readonly ComboBox hotkey = Combo("F6", "F7", "F8", "F9", "F10");
@@ -120,6 +172,10 @@ class MainForm : Form
     int pickSeconds;
     bool wasRunning;
     bool hotkeyOk;
+    bool capturing;
+    Keys key = Keys.Space;
+
+    bool KeyMode { get { return mode.SelectedIndex == 1; } }
 
     static NumericUpDown Num(int min, int max, int value)
     {
@@ -153,43 +209,54 @@ class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
         Text = "Auto Clicker";
-        ClientSize = new Size(330, 312);
+        ClientSize = new Size(330, 346);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
 
-        options.SetBounds(0, 8, 330, 212);
+        options.SetBounds(0, 8, 330, 246);
         Controls.Add(options);
 
-        PutLabel("Click every", 16, 4, 110);
-        Put(interval, 130, 4, 90, 24);
-        PutLabel("ms", 226, 4, 90);
-        PutLabel("Mouse button", 16, 38, 110);
+        PutLabel("Auto-click", 16, 4, 110);
+        Put(mode, 130, 4, 90, 24);
+        targetLabel.TextAlign = ContentAlignment.MiddleLeft;
+        Put(targetLabel, 16, 38, 110, 24);
         Put(button, 130, 38, 90, 24);
-        PutLabel("Click type", 16, 72, 110);
+        Put(keyButton, 129, 37, 184, 26);
+        PutLabel("Press type", 16, 72, 110);
         Put(type, 130, 72, 90, 24);
-        PutLabel("Start/stop key", 16, 106, 110);
-        Put(hotkey, 130, 106, 90, 24);
+        PutLabel("Repeat every", 16, 106, 110);
+        Put(interval, 130, 106, 90, 24);
+        PutLabel("ms", 226, 106, 90);
+        PutLabel("Start/stop key", 16, 140, 110);
+        Put(hotkey, 130, 140, 90, 24);
         limited.Text = "Stop after";
-        Put(limited, 18, 140, 110, 24);
-        Put(limit, 130, 140, 90, 24);
-        PutLabel("clicks", 226, 140, 90);
+        Put(limited, 18, 174, 110, 24);
+        Put(limit, 130, 174, 90, 24);
+        PutLabel("times", 226, 174, 90);
         useFixed.Text = "Fixed spot";
-        Put(useFixed, 18, 174, 110, 24);
-        Put(posX, 130, 174, 60, 24);
-        Put(posY, 194, 174, 60, 24);
+        Put(useFixed, 18, 208, 110, 24);
+        Put(posX, 130, 208, 60, 24);
+        Put(posY, 194, 208, 60, 24);
         pick.Text = "Pick";
-        Put(pick, 260, 173, 54, 26);
+        Put(pick, 260, 207, 54, 26);
 
-        toggle.SetBounds(16, 228, 298, 42);
+        toggle.SetBounds(16, 262, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
         Controls.Add(toggle);
-        status.SetBounds(16, 276, 298, 28);
+        status.SetBounds(16, 310, 298, 28);
         status.TextAlign = ContentAlignment.MiddleCenter;
         Controls.Add(status);
 
         toggle.Click += delegate { Toggle(); };
+        mode.SelectedIndexChanged += delegate { StopCapture(); UpdateEnabled(); };
+        keyButton.Click += delegate
+        {
+            capturing = true;
+            keyButton.Text = "Press a key...";
+        };
+        Deactivate += delegate { StopCapture(); };
         hotkey.SelectedIndexChanged += delegate { BindHotkey(); };
         limited.CheckedChanged += delegate { UpdateEnabled(); };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
@@ -211,8 +278,28 @@ class MainForm : Form
 
     void UpdateEnabled()
     {
+        targetLabel.Text = KeyMode ? "Key" : "Mouse button";
+        button.Visible = !KeyMode;
+        keyButton.Visible = KeyMode;
+        keyButton.Text = capturing ? "Press a key..." : KeyInfo.Name(key) + "  (change)";
         limit.Enabled = limited.Checked;
-        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked;
+        useFixed.Enabled = !KeyMode;
+        posX.Enabled = posY.Enabled = pick.Enabled = useFixed.Checked && !KeyMode;
+    }
+
+    void StopCapture()
+    {
+        capturing = false;
+        UpdateEnabled();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (!capturing) return base.ProcessCmdKey(ref msg, keyData);
+        Keys pressed = keyData & Keys.KeyCode;
+        if (pressed != Keys.LWin && pressed != Keys.RWin) key = pressed;
+        StopCapture();
+        return true;
     }
 
     void PickTick()
@@ -238,6 +325,13 @@ class MainForm : Form
         else
         {
             pickTimer.Stop();
+            StopCapture();
+            if (KeyMode && key.ToString() == hotkey.Text)
+            {
+                status.Text = hotkey.Text + " is the start/stop key, pick another";
+                return;
+            }
+            clicker.Key = KeyMode ? key : Keys.None;
             clicker.IntervalMs = (int)interval.Value;
             clicker.Button = button.SelectedIndex;
             clicker.DoubleClick = type.SelectedIndex == 1;
@@ -256,8 +350,10 @@ class MainForm : Form
         options.Enabled = !running;
         string key = hotkeyOk ? " (" + hotkey.Text + ")" : "";
         toggle.Text = (running ? "Stop" : "Start") + key;
-        if (running) status.Text = "Clicking... " + clicker.Count;
-        else if (wasRunning) status.Text = "Stopped after " + clicker.Count + " clicks";
+        if (running && KeyMode && clicker.Count == 0 && Native.GetForegroundWindow() == Handle)
+            status.Text = "Now click the window you want keys sent to";
+        else if (running) status.Text = (KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
+        else if (wasRunning) status.Text = "Stopped after " + clicker.Count + (KeyMode ? " presses" : " clicks");
         wasRunning = running;
     }
 
@@ -278,7 +374,11 @@ class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WM_HOTKEY) Toggle();
+        if (m.Msg == WM_HOTKEY)
+        {
+            if (capturing) status.Text = hotkey.Text + " is the start/stop key, pick another";
+            else Toggle();
+        }
         base.WndProc(ref m);
     }
 

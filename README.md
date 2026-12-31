@@ -1,17 +1,18 @@
 # Auto Clicker
 
-A tiny, free auto clicker for Windows. Nothing to install.
+A tiny, free auto clicker and key presser for Windows. Nothing to install.
 
 ![Auto Clicker window](screenshot.png)
 
 ## Features
 
-- Set the time between clicks, from 1 ms up to 1 hour
-- Left, right or middle button, single or double click
+- Click the mouse, or press a keyboard key of your choice
+- Set the time between clicks or key presses, from 1 ms up to 1 hour
+- Left, right or middle button, single or double press
 - Start and stop from anywhere with a hotkey (F6 to F10)
-- Stop automatically after a set number of clicks
+- Stop automatically after a set number of clicks or presses
 - Click wherever the mouse is, or always at a fixed spot
-- Never clicks its own window, so you can always reach Stop
+- Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use
 
@@ -20,6 +21,14 @@ A tiny, free auto clicker for Windows. Nothing to install.
 3. Point at the place you want clicked and press **F6**. Press **F6** again to stop.
 
 To use a fixed spot, tick **Fixed spot**, press **Pick**, and point at the place. It saves after 3 seconds.
+
+### Pressing a key instead
+
+1. Set **Auto-click** to **Keyboard**.
+2. Click the key button, then press the key you want.
+3. Click into the window that should get the key and press **F6**. Press **F6** again to stop.
+
+Keys go to whichever window is active, so stop it before switching to something else.
 
 ## Good to know
 
