@@ -20,6 +20,7 @@ A tiny, free auto clicker, key presser and mouse jiggler for Windows. Nothing to
 - Start delay: count down before starting, so you have time to switch windows
 - Time limit: stop automatically after a set number of minutes
 - Dark mode
+- Optional beep on start and stop, and a choice of whether the window stays on top
 - Never clicks or types into its own window, so you can always reach Stop
 
 ## How to use

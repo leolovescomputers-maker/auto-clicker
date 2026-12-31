@@ -306,6 +306,8 @@ class MainForm : Form
     readonly CheckBox timed = new CheckBox { Text = "Time limit" };
     readonly NumericUpDown minutes = Num(1, 1440, 10);
     readonly CheckBox dark = new CheckBox { Text = "Dark" };
+    readonly CheckBox onTop = new CheckBox { Text = "On top", Checked = true };
+    readonly CheckBox sound = new CheckBox { Text = "Beep" };
     readonly Label unitLabel = new Label();
     readonly Label pixelsLabel = new Label();
     readonly ComboBox button = Combo("Left", "Right", "Middle");
@@ -364,11 +366,10 @@ class MainForm : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
-        Text = "Auto Clicker v1.8";
+        Text = "Auto Clicker v1.9";
         ClientSize = new Size(330, OptionsHeight + 100);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
-        TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
 
         options.SetBounds(0, 8, 330, OptionsHeight);
@@ -418,6 +419,8 @@ class MainForm : Form
         PutLabel("minutes", 226, 344, 90);
         PutLabel("App options", 16, 378, 110);
         Put(dark, 132, 378, 54, 24);
+        Put(onTop, 190, 378, 64, 24);
+        Put(sound, 256, 378, 58, 24);
 
         toggle.SetBounds(16, OptionsHeight + 16, 298, 42);
         toggle.Font = new Font("Segoe UI", 11, FontStyle.Bold);
@@ -427,6 +430,7 @@ class MainForm : Form
         Controls.Add(status);
 
         LoadSettings();
+        TopMost = onTop.Checked;
 
         toggle.Click += delegate { Toggle(); };
         mode.SelectedIndexChanged += delegate { StopCapture(); UpdateEnabled(); };
@@ -441,6 +445,7 @@ class MainForm : Form
         limited.CheckedChanged += delegate { UpdateEnabled(); };
         timed.CheckedChanged += delegate { UpdateEnabled(); };
         dark.CheckedChanged += delegate { ApplyTheme(); };
+        onTop.CheckedChanged += delegate { TopMost = onTop.Checked; };
         useFixed.CheckedChanged += delegate { UpdateEnabled(); };
         pick.Click += delegate
         {
@@ -556,7 +561,7 @@ class MainForm : Form
     {
         Dictionary<string, CheckBox> d = new Dictionary<string, CheckBox>();
         d["limited"] = limited; d["fixedSpot"] = useFixed;
-        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed; d["dark"] = dark;
+        d["ctrl"] = ctrl; d["shift"] = shift; d["alt"] = alt; d["timed"] = timed; d["dark"] = dark; d["onTop"] = onTop; d["sound"] = sound;
         return d;
     }
 
@@ -636,8 +641,15 @@ class MainForm : Form
             clicker.OwnWindow = Handle;
             clicker.Start();
             wasRunning = true;
+            Beep(880);
         }
         RefreshState();
+    }
+
+    // High beep for start, low for stop. Console.Beep blocks, so use another thread.
+    void Beep(int pitch)
+    {
+        if (sound.Checked) ThreadPool.QueueUserWorkItem(delegate { Console.Beep(pitch, 120); });
     }
 
     void RefreshState()
@@ -653,7 +665,11 @@ class MainForm : Form
         else if (running) status.Text = (JiggleMode ? "Jiggling... " : KeyMode ? "Pressing... " : "Clicking... ") + clicker.Count;
         else if (wasRunning && HoldMode) status.Text = "Stopped holding";
         else if (wasRunning) status.Text = "Stopped after " + clicker.Count + Noun;
-        if (wasRunning && !running) Native.UnregisterHotKey(Handle, HotkeyId + 1);
+        if (wasRunning && !running)
+        {
+            Native.UnregisterHotKey(Handle, HotkeyId + 1);
+            Beep(440);
+        }
         wasRunning = running;
     }
 
