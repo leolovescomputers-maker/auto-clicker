@@ -39,6 +39,7 @@ Keys go to whichever window is active, so stop it before switching to something 
 3. Press **F6** to start and **F6** again to stop.
 
 The pointer moves slightly and goes straight back. It never clicks in this mode.
+Made by Claude code. 
 
 ## Good to know
 
